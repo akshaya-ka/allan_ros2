@@ -80,7 +80,8 @@ namespace allan_ros {
         serialization.deserialize_message(&serialized_msg, &deserialized_msg);
 
        imu::SampleFormat measurement;
-        measurement.time_stamp = deserialized_msg.header.stamp.nanosec;
+        measurement.time_stamp = static_cast<uint64_t>(deserialized_msg.header.stamp.sec) * 1000000000ULL
+                                 + deserialized_msg.header.stamp.nanosec;
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.linear_acceleration.x,
                                                 deserialized_msg.linear_acceleration.y, deserialized_msg.linear_acceleration.z);
 
