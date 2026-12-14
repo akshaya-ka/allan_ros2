@@ -93,6 +93,7 @@ To obtain the noise paramaters run ```analysis.py``` with deviation data.
 ```bash
 python3 src/allan_ros2/scripts/analysis.py --data deviation.csv
 ```
+Each term is fitted only where the curve has that term's slope: white noise (slope -1/2, read at 1 s), random walk (slope +1/2, read at 3 s), bias instability (lowest point). When the curve never shows a term's slope, the term is printed and written to ```imu.yaml``` as an approximate upper limit instead of a fit; every value is labelled `measured` or `upper limit`. Options: `--wn-range TAU_MIN TAU_MAX` / `--rw-range TAU_MIN TAU_MAX` to fit on a fixed tau range, `--show` to display the plots (they are always saved).
 ### Example ```imu.yaml```
 ```yaml
 #Accelerometers

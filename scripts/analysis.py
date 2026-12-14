@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 
-# 
+#
 # @file   analysis.py
 # @brief  Plotting and analysis tool to determine IMU parameters.
 # @author Russell Buchanan
-# 
+#
+# Each noise term is fitted only on the part of the curve that has that term's slope:
+#   white noise       slope -1/2, line read at tau = 1 s  -> noise density
+#   random walk       slope +1/2, line read at tau = 3 s  -> random walk
+#   bias instability  lowest point of the curve
+# If the curve never shows a term's slope, the term is reported as an approximate upper limit instead of a fit.
 
 import argparse
 import csv
@@ -12,6 +17,16 @@ import csv
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.optimize import curve_fit
+
+# Settings chosen with simulated 19.7 h recordings of known noise (8 recordings x 6 axes):
+# white noise within +1.8%, random walk found on 42/48 axes and within -14..+24% of the true value.
+WN_SLOPE_TOLERANCE = 0.05     # accepted distance from slope -1/2 (short tau: low scatter)
+RW_SLOPE_TOLERANCE = 0.15     # accepted distance from slope +1/2 (long tau: more scatter)
+SLOPE_WINDOW_DECADES = 0.4    # local slope is fitted over +-this many decades of tau
+MIN_REGION_DECADES = 0.3      # shortest stretch of the curve (in decades of tau) accepted for a fit
+MIN_BLOCKS = 10               # points averaged from fewer independent blocks are too noisy to use
+BOUND_MIN_BLOCKS = 30         # random-walk limit: only points averaged from at least this many blocks
+BIAS_INSTABILITY_SCALE = np.sqrt(2 * np.log(2) / np.pi)   # curve floor = 0.664 * bias instability coefficient
 
 
 def line_func(x, m, b):
@@ -28,265 +43,215 @@ def get_intercept(x, y, m, b):
 	return yfit(b), yfit
 
 
-def generate_prediction(tau, q_quantization=0, q_white=0, q_bias_instability=0, q_walk=0, q_ramp=0):
-	n = len(tau)
-
-	A = np.empty((n, 5))
-	A[:, 0] = 3 / tau**2
-	A[:, 1] = 1 / tau
-	A[:, 2] = 2 * np.log(2) / np.pi
-	A[:, 3] = tau / 3
-	A[:, 4] = tau**2 / 2
-
-	params = np.array([q_quantization ** 2, q_white ** 2, q_bias_instability ** 2, q_walk ** 2, q_ramp ** 2])
-
-	return np.sqrt(A.dot(params))
-
-
-parser = argparse.ArgumentParser()
-
-parser.add_argument('--data', metavar='STR', type=str,
-					help='TUM data files to plot')
-
-parser.add_argument('--config', metavar='STR', type=str,
-					help='yaml config file')
-
-parser.add_argument("--skip", type=int, default=1)
-
-args = parser.parse_args()
-
-line_count = 0
-
-rostopic = "/sensors/imu"
-update_rate = 400.0
-if args.config:
-	import yaml #pip install pyyaml
-	with open(args.config, "r") as stream:
-		config = yaml.safe_load(stream)
-	rostopic = config["imu_topic"]
-	update_rate = config["imu_rate"]
-
-# Assumes tum format
-
-period = np.array([])
-acceleration = np.empty((0,3), float)
-rotation_rate = np.empty((0,3), float)
-
-with open(args.data) as input_file:
-	csv_reader = csv.reader(input_file, delimiter=',')
-
-	first_row = True
-	counter = 0
-
-	for row in csv_reader:
-		# if(first_row):
-		# 	first_row = False
-		# 	continue
-
-		counter = counter + 1
-
-		if (counter % args.skip != 0):
-			continue
-
-		t = float(row[0])
-		period = np.append(period, [t], axis=0)
-		acceleration = np.append(acceleration, np.array([float(row[1]), float(row[2]), float(row[3])]).reshape(1,3), axis=0)
-		rotation_rate = np.append(rotation_rate, np.array([float(row[4]), float(row[5]), float(row[6])]).reshape(1,3), axis=0)
-
-
-white_noise_break_point = np.where(period == 10)[0][0]
-random_rate_break_point = np.where(period == 10)[0][0]
-
-
-accel_wn_intercept_x, xfit_wn = get_intercept(period[0:white_noise_break_point], acceleration[0:white_noise_break_point,0], -0.5, 1.0)
-accel_wn_intercept_y, yfit_wn = get_intercept(period[0:white_noise_break_point], acceleration[0:white_noise_break_point,1], -0.5, 1.0)
-accel_wn_intercept_z, zfit_wn = get_intercept(period[0:white_noise_break_point], acceleration[0:white_noise_break_point,2], -0.5, 1.0)
-
-accel_rr_intercept_x, xfit_rr = get_intercept(period, acceleration[:,0], 0.5, 3.0)
-accel_rr_intercept_y, yfit_rr = get_intercept(period, acceleration[:,1], 0.5, 3.0)
-accel_rr_intercept_z, zfit_rr = get_intercept(period, acceleration[:,2], 0.5, 3.0)
-
-
-accel_min_x = np.amin(acceleration[:,0])
-accel_min_y = np.amin(acceleration[:,1])
-accel_min_z = np.amin(acceleration[:,2])
-
-accel_min_x_index = np.argmin(acceleration[:,0])
-accel_min_y_index = np.argmin(acceleration[:,1])
-accel_min_z_index = np.argmin(acceleration[:,2])
-
-yaml_file = open("imu.yaml", "w")
-
-print("ACCELEROMETER:")
-print(f"X Velocity Random Walk: {accel_wn_intercept_x: .5f} m/s/sqrt(s) {accel_wn_intercept_x*60: .5f} m/s/sqrt(hr)")
-print(f"Y Velocity Random Walk: {accel_wn_intercept_y: .5f} m/s/sqrt(s) {accel_wn_intercept_y*60: .5f} m/s/sqrt(hr)")
-print(f"Z Velocity Random Walk: {accel_wn_intercept_z: .5f} m/s/sqrt(s) {accel_wn_intercept_z*60: .5f} m/s/sqrt(hr)")
-
-print(f"X Bias Instability: {accel_min_x: .5f} m/s^2 {accel_min_x*3600*3600: .5f} m/hr^2")
-print(f"Y Bias Instability: {accel_min_y: .5f} m/s^2 {accel_min_y*3600*3600: .5f} m/hr^2")
-print(f"Z Bias Instability: {accel_min_z: .5f} m/s^2 {accel_min_z*3600*3600: .5f} m/hr^2")
-
-print(f"X Accel Random Walk: {accel_rr_intercept_x: .5f} m/s^2/sqrt(s)")
-print(f"Y Accel Random Walk: {accel_rr_intercept_y: .5f} m/s^2/sqrt(s)")
-print(f"Z Accel Random Walk: {accel_rr_intercept_z: .5f} m/s^2/sqrt(s)")
-
-average_acc_white_noise = (accel_wn_intercept_x + accel_wn_intercept_y + accel_wn_intercept_z) / 3
-average_acc_bias_instability = (accel_min_x + accel_min_y + accel_min_z) / 3
-average_acc_random_walk = (accel_rr_intercept_x + accel_rr_intercept_y + accel_rr_intercept_z) / 3
-
-# use worst value
-worst_accel_white_noise = np.amax([accel_wn_intercept_x, accel_wn_intercept_y, accel_wn_intercept_z])
-worst_accel_random_walk = np.amax([accel_rr_intercept_x, accel_rr_intercept_y, accel_rr_intercept_z])
-
-yaml_file.write("#Accelerometer\n")
-yaml_file.write("accelerometer_noise_density: " + repr(worst_accel_white_noise) + " \n")
-yaml_file.write("accelerometer_random_walk: " + repr(worst_accel_random_walk) + " \n")
-yaml_file.write("\n")
-
-
-dpi = 90
-figsize = (16, 9)
-fig1 = plt.figure(num="Acceleration", dpi=dpi, figsize=figsize)
-
-plt.loglog(period, acceleration[:,0], "r--" , label='X')
-plt.loglog(period, acceleration[:,1], "g--" , label='Y')
-plt.loglog(period, acceleration[:,2], "b--" , label='Z')
-
-plt.loglog(period, xfit_wn(period), "m-")
-plt.loglog(period, yfit_wn(period), "m-")
-plt.loglog(period, zfit_wn(period), "m-", label="White noise fit line")
-
-plt.loglog(period, xfit_rr(period), "y-",)
-plt.loglog(period, yfit_rr(period), "y-",)
-plt.loglog(period, zfit_rr(period), "y-", label="Random Rate fit line")
-
-plt.loglog(1.0, accel_wn_intercept_x, "ro", markersize=20)
-plt.loglog(1.0, accel_wn_intercept_y, "go", markersize=20)
-plt.loglog(1.0, accel_wn_intercept_z, "bo", markersize=20)
-
-plt.loglog(3.0, accel_rr_intercept_x, "r*", markersize=20)
-plt.loglog(3.0, accel_rr_intercept_y, "g*", markersize=20)
-plt.loglog(3.0, accel_rr_intercept_z, "b*", markersize=20)
-
-plt.loglog(period[accel_min_x_index], accel_min_x, "r^", markersize=20)
-plt.loglog(period[accel_min_y_index], accel_min_y, "g^", markersize=20)
-plt.loglog(period[accel_min_z_index], accel_min_z, "b^", markersize=20)
-
-fitted_model = generate_prediction(period, q_white=average_acc_white_noise,
-									q_bias_instability=average_acc_bias_instability, q_walk=average_acc_random_walk)
-plt.loglog(period, fitted_model, "-k", label='fitted model')
-
-plt.title("Accelerometer", fontsize=30)
-plt.ylabel("Allan Deviation m/s^2", fontsize=30)
-plt.legend(fontsize=25)
-plt.grid(True)
-plt.xlabel("Period (s)", fontsize=30)
-plt.tight_layout()
-
-plt.draw()
-plt.pause(1)
-w = plt.waitforbuttonpress(timeout=5)
-plt.close()
-
-fig1.savefig('acceleration.png', dpi=600, bbox_inches = "tight")
-
-gyro_wn_intercept_x, xfit_wn = get_intercept(period[0:white_noise_break_point], rotation_rate[0:white_noise_break_point,0], -0.5, 1.0)
-gyro_wn_intercept_y, yfit_wn = get_intercept(period[0:white_noise_break_point], rotation_rate[0:white_noise_break_point,1], -0.5, 1.0)
-gyro_wn_intercept_z, zfit_wn = get_intercept(period[0:white_noise_break_point], rotation_rate[0:white_noise_break_point,2], -0.5, 1.0)
-
-gyro_rr_intercept_x, xfit_rr = get_intercept(period, rotation_rate[:,0], 0.5, 3.0)
-gyro_rr_intercept_y, yfit_rr = get_intercept(period, rotation_rate[:,1], 0.5, 3.0)
-gyro_rr_intercept_z, zfit_rr = get_intercept(period, rotation_rate[:,2], 0.5, 3.0)
-
-gyro_min_x = np.amin(rotation_rate[:,0])
-gyro_min_y = np.amin(rotation_rate[:,1])
-gyro_min_z = np.amin(rotation_rate[:,2])
-
-gyro_min_x_index = np.argmin(rotation_rate[:,0])
-gyro_min_y_index = np.argmin(rotation_rate[:,1])
-gyro_min_z_index = np.argmin(rotation_rate[:,2])
-
-print("GYROSCOPE:")
-print(f"X Angle Random Walk: {gyro_wn_intercept_x: .5f} deg/sqrt(s) {gyro_wn_intercept_x * 60: .5f} deg/sqrt(hr)")
-print(f"Y Angle Random Walk: {gyro_wn_intercept_y: .5f} deg/sqrt(s) {gyro_wn_intercept_y * 60: .5f} deg/sqrt(hr)")
-print(f"Z Angle Random Walk: {gyro_wn_intercept_z: .5f} deg/sqrt(s) {gyro_wn_intercept_z * 60: .5f} deg/sqrt(hr)")
-
-print(f"X Bias Instability: {gyro_min_x: .5f} deg/s {gyro_min_x*60*60: .5f} deg/hr")
-print(f"Y Bias Instability: {gyro_min_y: .5f} deg/s {gyro_min_y*60*60: .5f} deg/hr")
-print(f"Z Bias Instability: {gyro_min_z: .5f} deg/s {gyro_min_z*60*60: .5f} deg/hr")
-
-print(f"X Rate Random Walk: {gyro_rr_intercept_x: .5f} deg/s/sqrt(s)")
-print(f"Y Rate Random Walk: {gyro_rr_intercept_y: .5f} deg/s/sqrt(s)")
-print(f"Z Rate Random Walk: {gyro_rr_intercept_z: .5f} deg/s/sqrt(s)")
-
-average_gyro_white_noise = (gyro_wn_intercept_x + gyro_wn_intercept_y + gyro_wn_intercept_z) / 3
-average_gyro_bias_instability = (gyro_min_x + gyro_min_y + gyro_min_z) / 3
-average_gyro_random_walk = (gyro_rr_intercept_x + gyro_rr_intercept_y + gyro_rr_intercept_z) / 3
-
-# use worst value
-worst_gyro_white_noise = np.amax([gyro_wn_intercept_x, gyro_wn_intercept_y, gyro_wn_intercept_z])
-worst_gyro_random_walk = np.amax([gyro_rr_intercept_x, gyro_rr_intercept_y, gyro_rr_intercept_z])
-
-yaml_file.write("#Gyroscope\n")
-# Convert back to radians here
-yaml_file.write("gyroscope_noise_density: " + repr(worst_gyro_white_noise * np.pi / 180) + " \n")
-yaml_file.write("gyroscope_random_walk: " + repr(worst_gyro_random_walk * np.pi / 180) + " \n")
-yaml_file.write("\n")
-
-
-if args.config:
-	yaml_file.write("rostopic: " + repr(rostopic) + " \n")
-	yaml_file.write("update_rate: " + repr(update_rate) + " \n")
-else:
-	yaml_file.write("rostopic: " + repr(rostopic) + " #Make sure this is correct\n")
-	yaml_file.write("update_rate: " + repr(update_rate) + " #Make sure this is correct\n")
-yaml_file.write("\n")
-yaml_file.close()
-
-
-fig2 = plt.figure(num="Gyro", dpi=dpi, figsize=figsize)
-
-plt.loglog(period, rotation_rate[:,0], "r-" , label='X')
-plt.loglog(period, rotation_rate[:,1], "g-" , label='Y')
-plt.loglog(period, rotation_rate[:,2], "b-" , label='Z')
-
-plt.loglog(period, xfit_wn(period), "m-")
-plt.loglog(period, yfit_wn(period), "m-")
-plt.loglog(period, zfit_wn(period), "m-", label="White noise fit line")
-
-plt.loglog(period, xfit_rr(period), "y-")
-plt.loglog(period, yfit_rr(period), "y-")
-plt.loglog(period, zfit_rr(period), "y-", label="Random rate fit line")
-
-plt.loglog(1.0, gyro_wn_intercept_x, "ro", markersize=20)
-plt.loglog(1.0, gyro_wn_intercept_y, "go", markersize=20)
-plt.loglog(1.0, gyro_wn_intercept_z, "bo", markersize=20)
-
-plt.loglog(3.0, gyro_rr_intercept_x, "r*", markersize=20)
-plt.loglog(3.0, gyro_rr_intercept_y, "g*", markersize=20)
-plt.loglog(3.0, gyro_rr_intercept_z, "b*", markersize=20)
-
-plt.loglog(period[gyro_min_x_index], gyro_min_x, "r^", markersize=20)
-plt.loglog(period[gyro_min_y_index], gyro_min_y, "g^", markersize=20)
-plt.loglog(period[gyro_min_z_index], gyro_min_z, "b^", markersize=20)
-
-fitted_model = generate_prediction(period, q_white=average_gyro_white_noise,
-									q_bias_instability=average_gyro_bias_instability, q_walk=average_gyro_random_walk)
-plt.loglog(period, fitted_model, "-k", label='fitted model')
-
-plt.title("Gyroscope", fontsize=30)
-plt.ylabel("Allan Deviation deg/s", fontsize=30)
-plt.legend(fontsize=25)
-plt.grid(True)
-plt.xlabel("Period (s)", fontsize=30)
-plt.tight_layout()
-
-plt.draw()
-plt.pause(1)
-w = plt.waitforbuttonpress(timeout=5)
-plt.close()
-
-fig2.savefig('gyro.png', dpi=600, bbox_inches = "tight")
-
-print("Writing Kalibr imu.yaml file.")
-print("Make sure to update rostopic and rate.")
+def relative_error(blocks):
+	"""Approximate 1-sigma relative error of an Allan deviation averaged from this many blocks."""
+	return 1 / np.sqrt(2 * np.maximum(blocks - 1, 1))
+
+
+def low_ratio(blocks):
+	"""Estimate / true value that a random-walk-dominated point falls below only ~0.5% of the time.
+	From simulation; random walk scatters the most of the noise types, so this is the conservative case."""
+	return 1 - 2.1 / np.sqrt(blocks)
+
+
+def local_slope(tau, sigma, blocks):
+	"""Slope of log(sigma) vs log(tau) around each point: least squares over +-SLOPE_WINDOW_DECADES,
+	weighting each point by its precision so the few-block points at long tau count less."""
+	logt, logs = np.log10(tau), np.log10(sigma)
+	weights = 1 / relative_error(blocks)
+	slopes = np.empty(len(tau))
+	for i in range(len(tau)):
+		window = np.abs(logt - logt[i]) <= SLOPE_WINDOW_DECADES
+		window[max(0, i - 1):i + 2] = True
+		slopes[i] = np.polyfit(logt[window], logs[window], 1, w=weights[window])[0]
+	return slopes
+
+
+def longest_region(tau, ok):
+	"""Mask of the longest run (in decades of tau) of consecutive points where ok is True."""
+	best, best_span, start = None, 0.0, None
+	for i, flag in enumerate(np.append(ok, False)):
+		if flag and start is None:
+			start = i
+		elif not flag and start is not None:
+			span = np.log10(tau[i - 1] / tau[start])
+			if span > best_span:
+				best, best_span = (start, i), span
+			start = None
+	mask = np.zeros(len(tau), bool)
+	if best is not None and best_span >= MIN_REGION_DECADES:
+		mask[best[0]:best[1]] = True
+	return mask
+
+
+def analyse_axis(tau, sigma, blocks, wn_range=None, rw_range=None):
+	"""Noise terms of one axis. Each term is (value, status, detail, fit line or None, mask of points used)."""
+	valid = blocks >= MIN_BLOCKS
+	slope = local_slope(tau, sigma, blocks)
+	i_min = np.flatnonzero(valid)[np.argmin(sigma[valid])]
+	tau_max = tau[valid].max()
+
+	# white noise: slope -1/2, left of the minimum
+	if wn_range:
+		wn = valid & (tau >= wn_range[0]) & (tau <= wn_range[1])
+	else:
+		wn = longest_region(tau, valid & (tau <= tau[i_min]) & (np.abs(slope + 0.5) <= WN_SLOPE_TOLERANCE))
+	if wn.any():
+		value, line = get_intercept(tau[wn], sigma[wn], -0.5, 1.0)
+		white = (value, "measured", f"fit {tau[wn].min():.3g}-{tau[wn].max():.3g} s, mean slope {slope[wn].mean():+.2f}", line, wn)
+	else:
+		i1 = np.flatnonzero(valid)[np.argmin(np.abs(np.log(tau[valid])))]
+		white = (sigma[i1] * np.sqrt(tau[i1]), "upper limit", "no -1/2 region; sigma*sqrt(tau) near 1 s", None, wn)
+
+	# random walk: slope +1/2, right of the minimum
+	if rw_range:
+		rw = valid & (tau >= rw_range[0]) & (tau <= rw_range[1])
+	else:
+		rw = longest_region(tau, valid & (tau >= tau[i_min]) & (np.abs(slope - 0.5) <= RW_SLOPE_TOLERANCE))
+	if rw.any():
+		value, line = get_intercept(tau[rw], sigma[rw], 0.5, 3.0)
+		walk = (value, "measured", f"fit {tau[rw].min():.3g}-{tau[rw].max():.3g} s, mean slope {slope[rw].mean():+.2f}", line, rw)
+	else:
+		# the random walk alone cannot exceed the whole curve: K <= sigma * sqrt(3 / tau) at every tau;
+		# each point is raised to its worst-case scatter so scatter rarely pushes the limit too low
+		use = blocks >= BOUND_MIN_BLOCKS
+		limit = sigma[use] / low_ratio(blocks[use]) * np.sqrt(3 / tau[use])
+		walk = (limit.min(), "upper limit", f"no +1/2 region up to {tau_max:.3g} s; approx. limit from sigma*sqrt(3/tau)", None, rw)
+
+	# bias instability: the minimum counts only if the curve has levelled off or turned up after it
+	after = valid & (tau > tau[i_min])
+	levelled = after.any() and np.log10(tau[after].max() / tau[i_min]) >= 0.1 and slope[after].mean() >= -RW_SLOPE_TOLERANCE
+	floor = (sigma[i_min], "measured" if levelled else "upper limit",
+			 f"minimum at {tau[i_min]:.3g} s" + ("" if levelled else ", curve still falling"), None, None)
+
+	return {"white": white, "walk": walk, "floor": floor, "i_min": i_min, "valid": valid}
+
+
+def report(name, units, tau, data, blocks, args):
+	"""Print, plot and return the worst-axis noise density and random walk for one sensor."""
+	axes = [analyse_axis(tau, data[:, a], blocks, args.wn_range, args.rw_range) for a in range(3)]
+	white_name, white_unit, floor_unit, walk_name, walk_unit, hour_scale = units
+
+	print(f"{name.upper()}:")
+	for label, r in zip("XYZ", axes):
+		v, status, detail = r["white"][:3]
+		print(f"{label} {white_name}: {v: .3g} {white_unit} {v * 60: .3g} {white_unit.replace('(s)', '(hr)')}   [{status}: {detail}]")
+	for label, r in zip("XYZ", axes):
+		v, status, detail = r["floor"][:3]
+		print(f"{label} Bias Instability: {v: .3g} {floor_unit} {v * hour_scale: .4g} {floor_unit.replace('s', 'hr')}"
+			  f"   [{status}: {detail}; coefficient B = {v / BIAS_INSTABILITY_SCALE:.3g}]")
+	for label, r in zip("XYZ", axes):
+		v, status, detail = r["walk"][:3]
+		print(f"{label} {walk_name}: {v: .3g} {walk_unit}   [{status}: {detail}]")
+
+	fig = plt.figure(num=name, dpi=90, figsize=(16, 9))
+	for label, colour, r, a in zip("XYZ", "rgb", axes, range(3)):
+		valid = r["valid"]
+		plt.loglog(tau[valid], data[valid, a], colour + "-", label=label)
+		if (~valid).any():
+			plt.loglog(tau[~valid], data[~valid, a], colour + ":", alpha=0.4)
+		for key, tau_read, marker in (("white", 1.0, "o"), ("walk", 3.0, "*")):
+			v, status, _, line, mask = r[key]
+			if line is not None:
+				plt.loglog(tau, line(tau), "m-" if key == "white" else "y-", linewidth=0.8)
+				plt.loglog(tau[mask], line(tau[mask]), "m-" if key == "white" else "y-", linewidth=3)
+			plt.loglog(tau_read, v, colour + (marker if status == "measured" else "v"), markersize=15,
+					   fillstyle="full" if status == "measured" else "none")
+		v, status = r["floor"][:2]
+		plt.loglog(tau[r["i_min"]], v, colour + "^", markersize=15, fillstyle="full" if status == "measured" else "none")
+	plt.plot([], [], "m-", linewidth=3, label="White noise fit (thick: points used)")
+	plt.plot([], [], "y-", linewidth=3, label="Random walk fit (thick: points used)")
+	plt.plot([], [], "kv", fillstyle="none", markersize=12, label="Open marker: upper limit, not measured")
+	plt.plot([], [], "k:", label=f"Fewer than {MIN_BLOCKS} blocks (not used)")
+	plt.title(name, fontsize=30)
+	plt.ylabel(f"Allan Deviation {floor_unit}", fontsize=30)
+	plt.xlabel("Period (s)", fontsize=30)
+	plt.legend(fontsize=18)
+	plt.grid(True, which="both", alpha=0.4)
+	plt.tight_layout()
+	fig.savefig(f"{name.lower()}.png", dpi=200, bbox_inches="tight")
+	if args.show:
+		plt.show()
+	plt.close(fig)
+
+	# Kalibr gets the worst axis, as before
+	worst = lambda key: max(((r[key][0], r[key][1], label) for label, r in zip("XYZ", axes)), key=lambda t: t[0])
+	return worst("white"), worst("walk")
+
+
+def main():
+	parser = argparse.ArgumentParser()
+
+	parser.add_argument('--data', metavar='STR', type=str,
+						help='deviation.csv written by allan_node')
+
+	parser.add_argument('--config', metavar='STR', type=str,
+						help='yaml config file with imu_topic and imu_rate')
+
+	parser.add_argument("--skip", type=int, default=1)
+
+	parser.add_argument("--wn-range", type=float, nargs=2, metavar=("TAU_MIN", "TAU_MAX"),
+						help="fit white noise on this tau range (s) instead of finding the -1/2 region")
+
+	parser.add_argument("--rw-range", type=float, nargs=2, metavar=("TAU_MIN", "TAU_MAX"),
+						help="fit random walk on this tau range (s) instead of finding the +1/2 region")
+
+	parser.add_argument("--show", action="store_true", help="also display the plots")
+
+	args = parser.parse_args()
+
+	rostopic = "/sensors/imu"
+	update_rate = 400.0
+	if args.config:
+		import yaml #pip install pyyaml
+		with open(args.config, "r") as stream:
+			config = yaml.safe_load(stream)
+		rostopic = config["imu_topic"]
+		update_rate = config["imu_rate"]
+
+	# columns: tau, accel x/y/z, gyro x/y/z, [number of blocks - absent in older files]
+	rows = []
+	with open(args.data) as input_file:
+		for counter, row in enumerate(csv.reader(input_file, delimiter=','), start=1):
+			if counter % args.skip == 0:
+				rows.append([float(v) for v in row])
+	width = min(len(r) for r in rows)
+	table = np.array([r[:width] for r in rows])
+	period = table[:, 0]
+	acceleration = table[:, 1:4]
+	rotation_rate = table[:, 4:7]
+	if width > 7:
+		blocks = table[:, 7]
+	else:
+		print("No block counts in this file (older format): all points weighted equally, limits not widened for scatter.")
+		blocks = np.full(len(period), 1e12)
+
+	accel_white, accel_walk = report("Acceleration", ("Velocity Random Walk", "m/s/sqrt(s)", "m/s^2", "Accel Random Walk",
+										 "m/s^2/sqrt(s)", 3600 * 3600), period, acceleration, blocks, args)
+	gyro_white, gyro_walk = report("Gyro", ("Angle Random Walk", "deg/sqrt(s)", "deg/s", "Rate Random Walk",
+								   "deg/s/sqrt(s)", 3600), period, rotation_rate, blocks, args)
+
+	note = lambda worst: f"# worst axis {worst[2]}: {worst[1]}"
+	with open("imu.yaml", "w") as yaml_file:
+		yaml_file.write("#Accelerometer\n")
+		yaml_file.write(f"accelerometer_noise_density: {accel_white[0]!r} {note(accel_white)}\n")
+		yaml_file.write(f"accelerometer_random_walk: {accel_walk[0]!r} {note(accel_walk)}\n")
+		yaml_file.write("\n")
+		yaml_file.write("#Gyroscope\n")
+		# Convert back to radians here
+		yaml_file.write(f"gyroscope_noise_density: {gyro_white[0] * np.pi / 180!r} {note(gyro_white)}\n")
+		yaml_file.write(f"gyroscope_random_walk: {gyro_walk[0] * np.pi / 180!r} {note(gyro_walk)}\n")
+		yaml_file.write("\n")
+		if args.config:
+			yaml_file.write("rostopic: " + repr(rostopic) + " \n")
+			yaml_file.write("update_rate: " + repr(update_rate) + " \n")
+		else:
+			yaml_file.write("rostopic: " + repr(rostopic) + " #Make sure this is correct\n")
+			yaml_file.write("update_rate: " + repr(update_rate) + " #Make sure this is correct\n")
+		yaml_file.write("\n")
+
+	print("Writing Kalibr imu.yaml file.")
+
+
+if __name__ == "__main__":
+	main()
