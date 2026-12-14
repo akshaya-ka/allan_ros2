@@ -21,7 +21,7 @@ namespace allan_ros {
 
         private:
         void initialize_parameters();
-        void configure_parameters();
+        bool configure_parameters();
         void deserialize_ros(rclcpp::SerializedMessage& serialized_msg);
 #ifdef ALLAN_ROS2_WITH_PX4
         void deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg);
@@ -34,10 +34,17 @@ namespace allan_ros {
         rclcpp::Parameter publish_rate;
         rclcpp::Parameter sample_rate;
         rclcpp::Parameter msg_type;
+        rclcpp::Parameter tau_min;
+        rclcpp::Parameter tau_max;
+        rclcpp::Parameter taus_per_decade;
 
         int skip_step;
-        int sample_count;
-        int sample_rate_;
+        int sample_count = 0;
+
+        // Bag receive times of the first and last sample used, for the measured sample rate.
+        int64_t first_used_stamp = 0;
+        int64_t last_used_stamp = 0;
+        double measured_rate = 0.0;
 
         bool first_msg; 
         uint64_t current_timestamp; 

@@ -1,17 +1,31 @@
 #include <iostream>
 #include <string>
 #include <chrono>
+#include <cmath>
 #include "allan_ros2/allan_node.hpp"
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
 namespace allan_ros {
     AllanNode::AllanNode():Node("allan_node") {
         initialize_parameters();
-        configure_parameters();
+        if (!configure_parameters()) {
+            return;
+        }
         process_bag();
-        RCLCPP_INFO(get_logger(), "Computing variance and deviation");
-        sample_rate_ = sample_rate.as_int();
-        compute::allan_variance(sample_rate_);
+        if (measured_rate <= 0.0) {
+            RCLCPP_ERROR(get_logger(), "Fewer than 2 samples read from the topic, nothing to compute");
+            return;
+        }
+
+        const auto block_sizes = compute::block_sizes(measured_rate, tau_min.as_double(), tau_max.as_double(),
+                                                      taus_per_decade.as_int());
+        if (block_sizes.empty()) {
+            RCLCPP_ERROR(get_logger(), "No tau values fit between tau_min and tau_max at this sample rate, check 'config.yaml'");
+            return;
+        }
+        RCLCPP_INFO_STREAM(get_logger(), "Computing variance and deviation for " << block_sizes.size() << " tau values ("
+                           << block_sizes.front() / measured_rate << " s to " << block_sizes.back() / measured_rate << " s)");
+        compute::allan_variance(measured_rate, block_sizes);
         RCLCPP_INFO(get_logger(), "DONE, deviation output logged to 'deviation.csv'");
     }
 
@@ -23,19 +37,33 @@ namespace allan_ros {
         this->declare_parameter("publish_rate", 10);
         this->declare_parameter("sample_rate", 10);
         this->declare_parameter("msg_type", "ros");
+        this->declare_parameter("tau_min", 0.1);
+        this->declare_parameter("tau_max", 100.0);
+        this->declare_parameter("taus_per_decade", 20);
     }
 
-    void AllanNode::configure_parameters() {
+    bool AllanNode::configure_parameters() {
         imu_topic = get_parameter("topic");
         bag_path = get_parameter("bag_path");
         publish_rate = get_parameter("publish_rate");
         msg_type = get_parameter("msg_type");
         sample_rate = get_parameter("sample_rate");
+        tau_min = get_parameter("tau_min");
+        tau_max = get_parameter("tau_max");
+        taus_per_decade = get_parameter("taus_per_decade");
         skip_step = int(publish_rate.as_int() / sample_rate.as_int());
 
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "IMU Topic set to : " << imu_topic.as_string());
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "IMU Sample rate set to : " << sample_rate.as_int());
-        // TODO : check all parameters are in the right format  
+        RCLCPP_INFO_STREAM_ONCE(get_logger(), "Tau range set to (s) : " << tau_min.as_double() << " to " << tau_max.as_double()
+                                << ", " << taus_per_decade.as_int() << " per decade");
+
+        if (tau_min.as_double() <= 0.0 || tau_max.as_double() <= tau_min.as_double() || taus_per_decade.as_int() < 1) {
+            RCLCPP_ERROR(get_logger(), "Need 0 < tau_min < tau_max and taus_per_decade >= 1, check 'config.yaml'");
+            return false;
+        }
+        // TODO : check all parameters are in the right format
+        return true;
     }
 
 #ifdef ALLAN_ROS2_WITH_PX4
@@ -127,7 +155,7 @@ namespace allan_ros {
                 
                 sample_count += 1;
 
-                if (sample_count % skip_step != 0 || sample_count / publish_rate.as_int() > bag_length.count()) {
+                if (sample_count % skip_step != 0) {
                     continue;
                 }
 
@@ -140,6 +168,11 @@ namespace allan_ros {
                 if (current_timestamp < last_timestamp) {
                     continue;
                 }
+
+                if (imu::sample_buffer.empty()) {
+                    first_used_stamp = bag_message->time_stamp;
+                }
+                last_used_stamp = bag_message->time_stamp;
 
                 rclcpp::SerializedMessage serialized_msg(*bag_message->serialized_data);
 
@@ -161,5 +194,24 @@ namespace allan_ros {
 
         auto buffer_length = (int)imu::sample_buffer.size();
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "Total samples : " << buffer_length);
+
+        if (buffer_length < 2 || last_used_stamp <= first_used_stamp) {
+            return;
+        }
+
+        // tau = samples per block / measured rate, so dropped messages do not skew tau
+        const double span_s = (last_used_stamp - first_used_stamp) * 1e-9;
+        measured_rate = (buffer_length - 1) / span_s;
+        const double configured_rate = double(publish_rate.as_int()) / skip_step;
+        RCLCPP_INFO_STREAM_ONCE(get_logger(), "Measured sample rate (Hz) : " << measured_rate << ", used for tau");
+
+        if (std::abs(measured_rate / configured_rate - 1.0) > 0.01) {
+            RCLCPP_WARN_STREAM(get_logger(), "Measured sample rate " << measured_rate << " Hz differs from the configured "
+                               << configured_rate << " Hz by more than 1%, check publish_rate / sample_rate in 'config.yaml'");
+        }
+        if (tau_max.as_double() > span_s / 10.0) {
+            RCLCPP_WARN_STREAM(get_logger(), "tau_max is above 1/10 of the data length (" << span_s
+                               << " s): the longest taus average fewer than 10 blocks and are noisy");
+        }
     }
 } // namespace allan_ros

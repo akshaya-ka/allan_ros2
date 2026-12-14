@@ -17,6 +17,7 @@ namespace allan_write {
         double gyro_z; 
     };
 
-    void allan_deviation(std::vector<double> variance, double period);
+    // num_averages: number of independent blocks behind this row (written as the last column)
+    void allan_deviation(std::vector<double> variance, double period, int num_averages);
     inline std::ofstream file_writer("deviation.csv");
 }
