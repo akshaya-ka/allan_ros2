@@ -2,6 +2,7 @@
 #include <string>
 #include <chrono>
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include "allan_ros2/allan_node.hpp"
 #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -111,7 +112,7 @@ namespace allan_ros {
         serialization.deserialize_message(&serialized_msg, &deserialized_msg);
 
         imu::SampleFormat measurement;
-        measurement.time_stamp = deserialized_msg.timestamp;
+        measurement.time_stamp = deserialized_msg.timestamp * 1000;  // PX4 stamps are in us
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.mean_accel[0],
                                                 deserialized_msg.mean_accel[1], deserialized_msg.mean_accel[2]);
 
@@ -128,7 +129,7 @@ namespace allan_ros {
         serialization.deserialize_message(&serialized_msg, &deserialized_msg);
 
         imu::SampleFormat measurement;
-        measurement.time_stamp = deserialized_msg.timestamp;
+        measurement.time_stamp = deserialized_msg.timestamp * 1000;  // PX4 stamps are in us
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.accelerometer_m_s2[0],
                                                 deserialized_msg.accelerometer_m_s2[1], deserialized_msg.accelerometer_m_s2[2]);
 
@@ -174,9 +175,7 @@ namespace allan_ros {
 
         bag_reader.open(bag_storage_options, bag_converter_options);
 
-        first_msg = true;
-
-        // TODO : check if bag and topic exists, if not notify and exit 
+        // TODO : check if bag and topic exists, if not notify and exit
 
         bag_info = bag_reader.get_metadata();
         bag_length = std::chrono::duration_cast<std::chrono::seconds>(bag_info.duration); 
@@ -202,6 +201,20 @@ namespace allan_ros {
                     continue;
                 }
 
+                // The samples are treated as evenly spaced: count header stamps that go backwards or skip
+                // more than 1.5 sample periods (dropped messages), so the user is told instead of misled.
+                const int64_t header_stamp = static_cast<int64_t>(measurement.time_stamp);
+                if (previous_header_stamp >= 0) {
+                    const int64_t step = header_stamp - previous_header_stamp;
+                    if (step < 0) {
+                        out_of_order_count += 1;
+                    } else if (step > 1.5e9 / publish_rate.as_int()) {
+                        gap_count += 1;
+                        longest_gap_ns = std::max(longest_gap_ns, step);
+                    }
+                }
+                previous_header_stamp = header_stamp;
+
                 // One sample per skip_step messages, their mean: keeping only one message would leave the
                 // others' white noise unaveraged and inflate the noise density by sqrt(skip_step).
                 group_accel += measurement.linear_accel;
@@ -216,16 +229,6 @@ namespace allan_ros {
                 group_gyro.setZero();
                 group_size = 0;
 
-                if (first_msg) {
-                    first_msg = false;
-                    current_timestamp = bag_message->time_stamp;
-                    last_timestamp = bag_message->time_stamp;
-                }
-
-                if (current_timestamp < last_timestamp) {
-                    continue;
-                }
-
                 if (imu::sample_buffer.empty()) {
                     first_used_stamp = bag_message->time_stamp;
                 }
@@ -237,6 +240,12 @@ namespace allan_ros {
 
         auto buffer_length = (int)imu::sample_buffer.size();
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "Total samples : " << buffer_length);
+
+        if (out_of_order_count > 0 || gap_count > 0) {
+            RCLCPP_WARN_STREAM(get_logger(), "Header stamps: " << out_of_order_count << " out of order, " << gap_count
+                               << " gaps longer than 1.5 sample periods (longest " << longest_gap_ns * 1e-9
+                               << " s). Samples are used as if evenly spaced, so many or long gaps bias the result");
+        }
 
         if (buffer_length < 2 || last_used_stamp <= first_used_stamp) {
             return;

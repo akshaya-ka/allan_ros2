@@ -56,12 +56,15 @@ namespace allan_ros {
         int64_t last_used_stamp = 0;
         double measured_rate = 0.0;
 
-        bool first_msg; 
-        uint64_t current_timestamp; 
-        uint64_t last_timestamp;
         // Bag receive times of the first and last message on the topic, for the IMU rate written for Kalibr.
         int64_t first_topic_stamp = 0;
         int64_t last_topic_stamp = 0;
+
+        // Header-stamp checks (ns): stamps that go backwards, and gaps over 1.5 sample periods.
+        int64_t previous_header_stamp = -1;
+        int out_of_order_count = 0;
+        int gap_count = 0;
+        int64_t longest_gap_ns = 0;
 
         rosbag2_storage::StorageOptions bag_storage_options;
         rosbag2_cpp::ConverterOptions bag_converter_options;
