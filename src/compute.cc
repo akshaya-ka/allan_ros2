@@ -44,7 +44,7 @@ namespace compute {
             std::vector<double> variance = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
             int num_averages = 0;
 
-            for (int j = 0; j < ((int)sample_buffer.size() - bag_size); j += bag_size) {
+            for (int j = 0; j <= ((int)sample_buffer.size() - bag_size); j += bag_size) {
 
                 for (int m = 0; m < bag_size; m++) {
 
