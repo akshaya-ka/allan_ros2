@@ -27,6 +27,7 @@ namespace allan_ros {
                            << block_sizes.front() / measured_rate << " s to " << block_sizes.back() / measured_rate << " s)");
         compute::allan_variance(measured_rate, block_sizes);
         RCLCPP_INFO(get_logger(), "DONE, deviation output logged to 'deviation.csv'");
+        finished_ = true;
     }
 
     AllanNode::~AllanNode() {}

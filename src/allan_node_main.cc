@@ -4,7 +4,8 @@
 
 int main(int argc, char * argv[]){
 	rclcpp::init(argc,argv);
-	rclcpp::spin(std::make_shared<allan_ros::AllanNode>());
+	// The node does all its work in the constructor; exit when it is done instead of spinning.
+	const bool finished = std::make_shared<allan_ros::AllanNode>()->finished();
 	rclcpp::shutdown();
-	return 0;
+	return finished ? 0 : 1;
 }

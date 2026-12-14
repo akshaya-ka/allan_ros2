@@ -19,6 +19,9 @@ namespace allan_ros {
         AllanNode();
         ~AllanNode();
 
+        // True once deviation.csv has been written.
+        bool finished() const { return finished_; }
+
         private:
         void initialize_parameters();
         bool configure_parameters();
@@ -41,6 +44,8 @@ namespace allan_ros {
 
         int skip_step;
         int sample_count = 0;
+        bool finished_ = false;
+
         // Running sum of the messages averaged into the next sample (skip_step messages per sample).
         Eigen::Vector3d group_accel = Eigen::Vector3d::Zero();
         Eigen::Vector3d group_gyro = Eigen::Vector3d::Zero();
