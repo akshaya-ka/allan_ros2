@@ -14,7 +14,7 @@
   <depend>sensor_msgs</depend>
   <depend>rosbag2_cpp</depend>
   <depend>ament_index_cpp</depend>
-  <depend>px4_msgs</depend>
+  <!-- px4_msgs is optional; CMake enables the PX4 message types if it is found. -->
 
   <exec_depend>ros2launch</exec_depend>
 

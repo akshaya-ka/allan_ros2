@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.10)
 project(allan_ros2)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -16,8 +16,8 @@ find_package(sensor_msgs REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(builtin_interfaces REQUIRED)
-find_package(px4_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
+find_package(px4_msgs QUIET)
 
 include_directories(include
 ${EIGEN3_INCLUDE_DIR})
@@ -27,10 +27,16 @@ rclcpp
 std_msgs
 rosbag2_cpp
 sensor_msgs
-px4_msgs 
 ament_index_cpp
 Eigen3
 )
+
+if(px4_msgs_FOUND)
+  list(APPEND DEPS px4_msgs)
+  message(STATUS "px4_msgs found: PX4 message types enabled")
+else()
+  message(STATUS "px4_msgs not found: only sensor_msgs/Imu ('ros') input is supported")
+endif()
 
 set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
 set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
@@ -43,6 +49,11 @@ src/write.cc
 )
 
 ament_target_dependencies(${PROJECT_NAME}_lib ${DEPS})
+
+# PUBLIC: allan_node.hpp changes with this define, so allan_node must see it too.
+if(px4_msgs_FOUND)
+  target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ALLAN_ROS2_WITH_PX4)
+endif()
 
 target_include_directories(${PROJECT_NAME}_lib PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

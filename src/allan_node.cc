@@ -38,6 +38,7 @@ namespace allan_ros {
         // TODO : check all parameters are in the right format  
     }
 
+#ifdef ALLAN_ROS2_WITH_PX4
     void AllanNode::deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg) {
         rclcpp::Serialization<px4_vehicle_imu_status> serialization;
         px4_vehicle_imu_status deserialized_msg;
@@ -67,10 +68,11 @@ namespace allan_ros {
                                                 deserialized_msg.accelerometer_m_s2[1], deserialized_msg.accelerometer_m_s2[2]);
 
         measurement.angular_vel = Eigen::Vector3d(deserialized_msg.gyro_rad[0], 
-                                                deserialized_msg.gyro_rad[1], deserialized_msg.gyro_rad[2]); 
+                                                deserialized_msg.gyro_rad[1], deserialized_msg.gyro_rad[2]);
 
         imu::sample_buffer.emplace_back(measurement);
     }
+#endif
 
     void AllanNode::deserialize_ros(rclcpp::SerializedMessage& serialized_msg) {
         rclcpp::Serialization<ros_imu> serialization;
@@ -144,10 +146,12 @@ namespace allan_ros {
 
                 if (msg_type.as_string() == "ros") {
                     deserialize_ros(serialized_msg);
+#ifdef ALLAN_ROS2_WITH_PX4
                 } else if (msg_type.as_string() == "px4_vehicleimustatus") {
                     deserialize_px4_vehicle_imu_status(serialized_msg);
                 } else if (msg_type.as_string() == "px4_sensorcombined") {
                     deserialize_px4_sensor_combined(serialized_msg);
+#endif
 		        } else {
                     RCLCPP_ERROR(get_logger(), "Unknown message type, check 'config.yaml'");
                 }
