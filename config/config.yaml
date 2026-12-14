@@ -2,7 +2,7 @@ allan_node:
   ros__parameters:
      topic: /fmu/out/sensor_combined  # /your/topic 
      bag_path: /home/crux/Development/pixracerpro_px4_imu_rosbag/sleepy_imu.mcap # path/to/bag_folder (sqlite3 or mcap), or a single .db3 / .mcap file
-     msg_type: px4_sensorcombined # use 'ros' for sensor_msgs::msg::Imu, use 'px4' for px4_msgs::msg::VehicleImuStatus
+     msg_type: px4_sensorcombined # 'ros' for sensor_msgs/msg/Imu; 'px4_sensorcombined' or 'px4_vehicleimustatus' for PX4 (needs px4_msgs at build time)
      publish_rate: 175 # your imu publish rate (hz) 
      sample_rate: 175 # keep equal to publish_rate; if lower, every publish_rate/sample_rate messages are averaged into one sample
      tau_min: 0.01 # shortest averaging time (s); write with a decimal point

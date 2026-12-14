@@ -82,12 +82,12 @@ It also writes ```deviation_info.yaml``` with the topic and the IMU rate measure
 
 ### Example ```deviation.csv```
 
+No header row. Columns: tau (s), Allan deviation of accel x/y/z (m/s^2), of gyro x/y/z (deg/s), number of blocks.
 ```
-   # sample period     # accel x    # accel y    # accel z    # gyro x     # gyro y     # gyro z
-78.10000000000000853, 0.0007594614, 0.003055848, 0.001219371, 0.001133672, 0.001355157, 0.001293785
-78.20000000000000284, 0.0007684184, 0.003033959, 0.001216356, 0.001142654, 0.001362136, 0.001301119
-78.30000000000001137, 0.0007739545, 0.002989617, 0.001177716, 0.001129241, 0.001408807, 0.001358467
-78.40000000000000568, 0.0007518549, 0.003035895, 0.001149335, 0.00116584,  0.00140981,  0.001331341
+0.01000000000000000194,0.02499462,0.0250205,0.02499571,0.1082045,0.1082561,0.1081746,1100000
+0.1125000000000000167,0.007430423,0.007452334,0.007456939,0.03219439,0.03232134,0.03227258,97777
+11.22000000000000242,0.0007820957,0.0007690848,0.0007585547,0.003262177,0.00325173,0.003223211,980
+1000.000000000000114,0.001537004,0.001841916,0.0007159974,0.002707406,0.002521043,0.004045054,11
 ```
 ### Noise parameters
 To obtain the noise paramaters run ```analysis.py``` with deviation data. 
@@ -96,6 +96,7 @@ To obtain the noise paramaters run ```analysis.py``` with deviation data.
 python3 src/allan_ros2/scripts/analysis.py --data deviation.csv
 ```
 Each term is fitted only where the curve has that term's slope: white noise (slope -1/2, read at 1 s), random walk (slope +1/2, read at 3 s), bias instability (lowest point). When the curve never shows a term's slope, the term is printed and written to ```imu.yaml``` as an approximate upper limit instead of a fit; every value is labelled `measured` or `upper limit`. Options: `--wn-range TAU_MIN TAU_MAX` / `--rw-range TAU_MIN TAU_MAX` to fit on a fixed tau range, `--show` to display the plots (they are always saved).
+The values describe the IMU at rest at constant temperature, so they are optimistic: the [Kalibr wiki](https://github.com/ethz-asl/kalibr/wiki/IMU-Noise-Model) suggests inflating them before calibration, by 10x or more for low-cost MEMS IMUs. The random walk is read from the longest averaging times, which rest on few blocks; record 15-24 hours (at least 3) so that its +1/2 slope is visible and it is `measured` rather than an `upper limit`.
 `rostopic` and `update_rate` in ```imu.yaml``` come from `--config` when given (this package's `config.yaml`, or a yaml with `imu_topic` and `imu_rate`), otherwise from the ```deviation_info.yaml``` next to the data file. Without either they are placeholders marked `#Make sure this is correct`.
 ### Example ```imu.yaml```
 ```yaml

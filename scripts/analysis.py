@@ -248,6 +248,8 @@ def main():
 
 	note = lambda worst: f"# worst axis {worst[2]}: {worst[1]}"
 	with open("imu.yaml", "w") as yaml_file:
+		yaml_file.write("# Values from a static recording are optimistic (no scale-factor or temperature effects).\n"
+						"# The Kalibr IMU noise model wiki suggests inflating them, by 10x or more for low-cost MEMS IMUs.\n\n")
 		yaml_file.write("#Accelerometer\n")
 		yaml_file.write(f"accelerometer_noise_density: {accel_white[0]!r} {note(accel_white)}\n")
 		yaml_file.write(f"accelerometer_random_walk: {accel_walk[0]!r} {note(accel_walk)}\n")
