@@ -22,10 +22,11 @@ namespace allan_ros {
         private:
         void initialize_parameters();
         bool configure_parameters();
-        void deserialize_ros(rclcpp::SerializedMessage& serialized_msg);
+        bool deserialize(rclcpp::SerializedMessage& serialized_msg, imu::SampleFormat& measurement);
+        imu::SampleFormat deserialize_ros(rclcpp::SerializedMessage& serialized_msg);
 #ifdef ALLAN_ROS2_WITH_PX4
-        void deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg);
-        void deserialize_px4_sensor_combined(rclcpp::SerializedMessage& serialized_msg);
+        imu::SampleFormat deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg);
+        imu::SampleFormat deserialize_px4_sensor_combined(rclcpp::SerializedMessage& serialized_msg);
 #endif
         void process_bag();
 
@@ -40,6 +41,10 @@ namespace allan_ros {
 
         int skip_step;
         int sample_count = 0;
+        // Running sum of the messages averaged into the next sample (skip_step messages per sample).
+        Eigen::Vector3d group_accel = Eigen::Vector3d::Zero();
+        Eigen::Vector3d group_gyro = Eigen::Vector3d::Zero();
+        int group_size = 0;
 
         // Bag receive times of the first and last sample used, for the measured sample rate.
         int64_t first_used_stamp = 0;

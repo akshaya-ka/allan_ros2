@@ -44,12 +44,13 @@ allan_node:
      bag_path: # path/to/bag.db3
      msg_type: # use 'ros' / 'px4_sensorcombined' / 'px4_vehicleimustatus' 
      publish_rate: # imu publish rate (hz) 
-     sample_rate: # rate to sample data from bag. Higher sample rates take longer to compute 
+     sample_rate: # keep equal to publish_rate; if lower, every publish_rate/sample_rate messages are averaged into one sample
      tau_min: # shortest averaging time in seconds, e.g. 0.01 (write with a decimal point)
      tau_max: # longest averaging time in seconds, e.g. 2000.0; keep below 1/10 of the bag length
      taus_per_decade: # number of log-spaced averaging times per factor of 10, e.g. 20
 ```
 The averaging times are log-spaced block sizes between `tau_min` and `tau_max`. Each tau is the block size divided by the sample rate measured from the bag (logged as `Measured sample rate`), so dropped messages do not skew tau. The node warns if the measured rate differs from `publish_rate / sample_rate` settings by more than 1%. Defaults if not set: `tau_min` 0.1, `tau_max` 100.0, `taus_per_decade` 20.
+A `sample_rate` below `publish_rate` averages groups of messages rather than dropping them: dropping would leave the white noise of the dropped messages unaveraged and raise the noise density by sqrt(`publish_rate`/`sample_rate`) (see the sampling note in the Kalibr [IMU Noise Model](https://github.com/ethz-asl/kalibr/wiki/IMU-Noise-Model)). Averaging only removes the averaging times shorter than one group. The computation takes seconds even at full rate, so keeping `sample_rate` equal to `publish_rate` is simplest.
 Note : Requires rebuilding after configuration ```colcon build --packages-select allan_ros2```. This will be fixed in a future release.
 ## Run 
 Launch the node 

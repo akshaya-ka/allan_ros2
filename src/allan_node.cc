@@ -51,23 +51,52 @@ namespace allan_ros {
         tau_min = get_parameter("tau_min");
         tau_max = get_parameter("tau_max");
         taus_per_decade = get_parameter("taus_per_decade");
-        skip_step = int(publish_rate.as_int() / sample_rate.as_int());
 
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "IMU Topic set to : " << imu_topic.as_string());
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "IMU Sample rate set to : " << sample_rate.as_int());
         RCLCPP_INFO_STREAM_ONCE(get_logger(), "Tau range set to (s) : " << tau_min.as_double() << " to " << tau_max.as_double()
                                 << ", " << taus_per_decade.as_int() << " per decade");
 
+        if (sample_rate.as_int() < 1 || sample_rate.as_int() > publish_rate.as_int()) {
+            RCLCPP_ERROR(get_logger(), "Need 1 <= sample_rate <= publish_rate, check 'config.yaml'");
+            return false;
+        }
         if (tau_min.as_double() <= 0.0 || tau_max.as_double() <= tau_min.as_double() || taus_per_decade.as_int() < 1) {
             RCLCPP_ERROR(get_logger(), "Need 0 < tau_min < tau_max and taus_per_decade >= 1, check 'config.yaml'");
             return false;
+        }
+
+        // Averaging (not dropping) keeps the white-noise density unchanged; see process_bag.
+        skip_step = int(publish_rate.as_int() / sample_rate.as_int());
+        if (skip_step > 1) {
+            RCLCPP_INFO_STREAM_ONCE(get_logger(), "Averaging every " << skip_step << " messages into one sample");
         }
         // TODO : check all parameters are in the right format
         return true;
     }
 
+    bool AllanNode::deserialize(rclcpp::SerializedMessage& serialized_msg, imu::SampleFormat& measurement) {
+        // TODO : automatically detect message type using metadata
+        if (msg_type.as_string() == "ros") {
+            measurement = deserialize_ros(serialized_msg);
+            return true;
+        }
 #ifdef ALLAN_ROS2_WITH_PX4
-    void AllanNode::deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg) {
+        if (msg_type.as_string() == "px4_vehicleimustatus") {
+            measurement = deserialize_px4_vehicle_imu_status(serialized_msg);
+            return true;
+        }
+        if (msg_type.as_string() == "px4_sensorcombined") {
+            measurement = deserialize_px4_sensor_combined(serialized_msg);
+            return true;
+        }
+#endif
+        RCLCPP_ERROR(get_logger(), "Unknown message type, check 'config.yaml'");
+        return false;
+    }
+
+#ifdef ALLAN_ROS2_WITH_PX4
+    imu::SampleFormat AllanNode::deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg) {
         rclcpp::Serialization<px4_vehicle_imu_status> serialization;
         px4_vehicle_imu_status deserialized_msg;
 
@@ -78,13 +107,13 @@ namespace allan_ros {
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.mean_accel[0],
                                                 deserialized_msg.mean_accel[1], deserialized_msg.mean_accel[2]);
 
-        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.mean_gyro[0], 
-                                                deserialized_msg.mean_gyro[1], deserialized_msg.mean_gyro[2]); 
+        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.mean_gyro[0],
+                                                deserialized_msg.mean_gyro[1], deserialized_msg.mean_gyro[2]);
 
-        imu::sample_buffer.emplace_back(measurement);
+        return measurement;
     }
 
-    void AllanNode::deserialize_px4_sensor_combined(rclcpp::SerializedMessage& serialized_msg) {
+    imu::SampleFormat AllanNode::deserialize_px4_sensor_combined(rclcpp::SerializedMessage& serialized_msg) {
         rclcpp::Serialization<px4_sensor_combined> serialization;
         px4_sensor_combined deserialized_msg;
 
@@ -95,14 +124,14 @@ namespace allan_ros {
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.accelerometer_m_s2[0],
                                                 deserialized_msg.accelerometer_m_s2[1], deserialized_msg.accelerometer_m_s2[2]);
 
-        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.gyro_rad[0], 
+        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.gyro_rad[0],
                                                 deserialized_msg.gyro_rad[1], deserialized_msg.gyro_rad[2]);
 
-        imu::sample_buffer.emplace_back(measurement);
+        return measurement;
     }
 #endif
 
-    void AllanNode::deserialize_ros(rclcpp::SerializedMessage& serialized_msg) {
+    imu::SampleFormat AllanNode::deserialize_ros(rclcpp::SerializedMessage& serialized_msg) {
         rclcpp::Serialization<ros_imu> serialization;
         ros_imu deserialized_msg;
         serialization.deserialize_message(&serialized_msg, &deserialized_msg);
@@ -113,10 +142,10 @@ namespace allan_ros {
         measurement.linear_accel = Eigen::Vector3d(deserialized_msg.linear_acceleration.x,
                                                 deserialized_msg.linear_acceleration.y, deserialized_msg.linear_acceleration.z);
 
-        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.angular_velocity.x, 
-                                                deserialized_msg.angular_velocity.y, deserialized_msg.angular_velocity.z); 
+        measurement.angular_vel = Eigen::Vector3d(deserialized_msg.angular_velocity.x,
+                                                deserialized_msg.angular_velocity.y, deserialized_msg.angular_velocity.z);
 
-        imu::sample_buffer.emplace_back(measurement);  
+        return measurement;
     }
 
     static bool ends_with(std::string_view str, std::string_view suffix) {
@@ -152,12 +181,28 @@ namespace allan_ros {
             auto bag_message = bag_reader.read_next();
 
             if (bag_message->topic_name == imu_topic.as_string()) {
-                
+
                 sample_count += 1;
 
+                rclcpp::SerializedMessage serialized_msg(*bag_message->serialized_data);
+                imu::SampleFormat measurement;
+                if (!deserialize(serialized_msg, measurement)) {
+                    continue;
+                }
+
+                // One sample per skip_step messages, their mean: keeping only one message would leave the
+                // others' white noise unaveraged and inflate the noise density by sqrt(skip_step).
+                group_accel += measurement.linear_accel;
+                group_gyro += measurement.angular_vel;
+                group_size += 1;
                 if (sample_count % skip_step != 0) {
                     continue;
                 }
+                measurement.linear_accel = group_accel / group_size;
+                measurement.angular_vel = group_gyro / group_size;
+                group_accel.setZero();
+                group_gyro.setZero();
+                group_size = 0;
 
                 if (first_msg) {
                     first_msg = false;
@@ -174,21 +219,7 @@ namespace allan_ros {
                 }
                 last_used_stamp = bag_message->time_stamp;
 
-                rclcpp::SerializedMessage serialized_msg(*bag_message->serialized_data);
-
-                // TODO : automatically detect message type using metadata
-
-                if (msg_type.as_string() == "ros") {
-                    deserialize_ros(serialized_msg);
-#ifdef ALLAN_ROS2_WITH_PX4
-                } else if (msg_type.as_string() == "px4_vehicleimustatus") {
-                    deserialize_px4_vehicle_imu_status(serialized_msg);
-                } else if (msg_type.as_string() == "px4_sensorcombined") {
-                    deserialize_px4_sensor_combined(serialized_msg);
-#endif
-		        } else {
-                    RCLCPP_ERROR(get_logger(), "Unknown message type, check 'config.yaml'");
-                }
+                imu::sample_buffer.emplace_back(measurement);
             }
         }
 

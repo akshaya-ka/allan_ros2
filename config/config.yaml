@@ -4,7 +4,7 @@ allan_node:
      bag_path: /home/crux/Development/pixracerpro_px4_imu_rosbag/sleepy_imu.mcap # path/to/bag.db3
      msg_type: px4_sensorcombined # use 'ros' for sensor_msgs::msg::Imu, use 'px4' for px4_msgs::msg::VehicleImuStatus
      publish_rate: 175 # your imu publish rate (hz) 
-     sample_rate: 175 # rate to sample data from bag. Higher sample rates take longer to compute 
+     sample_rate: 175 # keep equal to publish_rate; if lower, every publish_rate/sample_rate messages are averaged into one sample
      tau_min: 0.01 # shortest averaging time (s); write with a decimal point
      tau_max: 2000.0 # longest averaging time (s); keep below 1/10 of the bag length; write with a decimal point
      taus_per_decade: 20 # number of log-spaced tau values per factor of 10
