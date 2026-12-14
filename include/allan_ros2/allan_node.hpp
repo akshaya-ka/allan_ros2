@@ -31,7 +31,8 @@ namespace allan_ros {
         imu::SampleFormat deserialize_px4_vehicle_imu_status(rclcpp::SerializedMessage& serialized_msg);
         imu::SampleFormat deserialize_px4_sensor_combined(rclcpp::SerializedMessage& serialized_msg);
 #endif
-        void process_bag();
+        // False if the bag cannot be opened.
+        bool process_bag();
 
         rclcpp::Parameter imu_topic;
         rclcpp::Parameter bag_path;

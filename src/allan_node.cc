@@ -14,7 +14,9 @@ namespace allan_ros {
         if (!configure_parameters()) {
             return;
         }
-        process_bag();
+        if (!process_bag()) {
+            return;
+        }
         if (measured_rate <= 0.0) {
             RCLCPP_ERROR(get_logger(), "Fewer than 2 samples read from the topic, nothing to compute");
             return;
@@ -161,19 +163,28 @@ namespace allan_ros {
 	    return str.size() >= suffix.size() && 0 == str.compare(str.size()-suffix.size(), suffix.size(), suffix);
     }
 
-    void AllanNode::process_bag() {
+    bool AllanNode::process_bag() {
         bag_storage_options.uri = bag_path.as_string();
 
-        if (ends_with(bag_path.as_string(), "mcap")) {
-	        bag_storage_options.storage_id = "mcap";
-	} else {
-		bag_storage_options.storage_id = "sqlite3";
-	}
-        
+        // A bag folder names its storage plugin (sqlite3 or mcap) in metadata.yaml; only a bare file needs it given.
+        if (ends_with(bag_path.as_string(), ".mcap")) {
+            bag_storage_options.storage_id = "mcap";
+        } else if (ends_with(bag_path.as_string(), ".db3")) {
+            bag_storage_options.storage_id = "sqlite3";
+        } else {
+            bag_storage_options.storage_id = "";
+        }
+
         bag_converter_options.input_serialization_format = rmw_get_serialization_format();
         bag_converter_options.output_serialization_format = rmw_get_serialization_format();
 
-        bag_reader.open(bag_storage_options, bag_converter_options);
+        try {
+            bag_reader.open(bag_storage_options, bag_converter_options);
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR_STREAM(get_logger(), "Cannot open bag '" << bag_path.as_string() << "': " << e.what()
+                                << ", check bag_path in 'config.yaml'");
+            return false;
+        }
 
         // TODO : check if bag and topic exists, if not notify and exit
 
@@ -248,7 +259,7 @@ namespace allan_ros {
         }
 
         if (buffer_length < 2 || last_used_stamp <= first_used_stamp) {
-            return;
+            return true;
         }
 
         // tau = samples per block / measured rate, so dropped messages do not skew tau
@@ -265,5 +276,6 @@ namespace allan_ros {
             RCLCPP_WARN_STREAM(get_logger(), "tau_max is above 1/10 of the data length (" << span_s
                                << " s): the longest taus average fewer than 10 blocks and are noisy");
         }
+        return true;
     }
 } // namespace allan_ros

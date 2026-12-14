@@ -41,7 +41,7 @@ Populate the parameters in ```~/allan_ws/src/allan_ros2/config/config.yaml``` wi
 allan_node:
   ros__parameters:
      topic: # /your/topic 
-     bag_path: # path/to/bag.db3
+     bag_path: # path/to/bag_folder (sqlite3 or mcap), or a single .db3 / .mcap file
      msg_type: # use 'ros' / 'px4_sensorcombined' / 'px4_vehicleimustatus' 
      publish_rate: # imu publish rate (hz) 
      sample_rate: # keep equal to publish_rate; if lower, every publish_rate/sample_rate messages are averaged into one sample
