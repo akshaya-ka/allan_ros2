@@ -66,6 +66,7 @@ Launch the node
 ```
 ## Output 
 The node outputs ```deviation.csv``` and contains the computed raw deviation values for all 6 axis. The last column is the number of independent blocks averaged for that row; rows built from few blocks are noisy. 
+It also writes ```deviation_info.yaml``` with the topic and the IMU rate measured from the bag, which ```analysis.py``` copies into ```imu.yaml```. The node exits when it is done (exit code 0, or 1 if nothing was computed).
 
 ### Launch output
 ```
@@ -95,6 +96,7 @@ To obtain the noise paramaters run ```analysis.py``` with deviation data.
 python3 src/allan_ros2/scripts/analysis.py --data deviation.csv
 ```
 Each term is fitted only where the curve has that term's slope: white noise (slope -1/2, read at 1 s), random walk (slope +1/2, read at 3 s), bias instability (lowest point). When the curve never shows a term's slope, the term is printed and written to ```imu.yaml``` as an approximate upper limit instead of a fit; every value is labelled `measured` or `upper limit`. Options: `--wn-range TAU_MIN TAU_MAX` / `--rw-range TAU_MIN TAU_MAX` to fit on a fixed tau range, `--show` to display the plots (they are always saved).
+`rostopic` and `update_rate` in ```imu.yaml``` come from `--config` when given (this package's `config.yaml`, or a yaml with `imu_topic` and `imu_rate`), otherwise from the ```deviation_info.yaml``` next to the data file. Without either they are placeholders marked `#Make sure this is correct`.
 ### Example ```imu.yaml```
 ```yaml
 #Accelerometers
@@ -105,8 +107,8 @@ accelerometer_random_walk:   4.33e-04   # bias random walk
 gyroscope_noise_density:     1.87e-04   # noise density (continuous-time)
 gyroscope_random_walk:       2.66e-05   # bias random walk
 
-rostopic:                               # fill your imu topic
-update_rate:                            # fill your imu publish rate (hz)
+rostopic: '/your/imu/topic'
+update_rate: 193.0012                   # measured by allan_node
 ```
 ### Plots
 <img src="assets/gyro.png"/>

@@ -59,6 +59,9 @@ namespace allan_ros {
         bool first_msg; 
         uint64_t current_timestamp; 
         uint64_t last_timestamp;
+        // Bag receive times of the first and last message on the topic, for the IMU rate written for Kalibr.
+        int64_t first_topic_stamp = 0;
+        int64_t last_topic_stamp = 0;
 
         rosbag2_storage::StorageOptions bag_storage_options;
         rosbag2_cpp::ConverterOptions bag_converter_options;

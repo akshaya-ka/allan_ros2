@@ -2,11 +2,13 @@
 #include <string>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include "allan_ros2/allan_node.hpp"
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
 namespace allan_ros {
     AllanNode::AllanNode():Node("allan_node") {
+        std::remove(allan_write::imu_info_file);  // never leave the topic/rate of an earlier run next to this run's csv
         initialize_parameters();
         if (!configure_parameters()) {
             return;
@@ -16,6 +18,11 @@ namespace allan_ros {
             RCLCPP_ERROR(get_logger(), "Fewer than 2 samples read from the topic, nothing to compute");
             return;
         }
+
+        const double imu_rate = (sample_count - 1) / ((last_topic_stamp - first_topic_stamp) * 1e-9);
+        allan_write::imu_info(imu_topic.as_string(), imu_rate);
+        RCLCPP_INFO_STREAM(get_logger(), "Measured IMU rate (Hz) : " << imu_rate << ", written with the topic to '"
+                           << allan_write::imu_info_file << "' for analysis.py");
 
         const auto block_sizes = compute::block_sizes(measured_rate, tau_min.as_double(), tau_max.as_double(),
                                                       taus_per_decade.as_int());
@@ -184,6 +191,10 @@ namespace allan_ros {
             if (bag_message->topic_name == imu_topic.as_string()) {
 
                 sample_count += 1;
+                if (sample_count == 1) {
+                    first_topic_stamp = bag_message->time_stamp;
+                }
+                last_topic_stamp = bag_message->time_stamp;
 
                 rclcpp::SerializedMessage serialized_msg(*bag_message->serialized_data);
                 imu::SampleFormat measurement;

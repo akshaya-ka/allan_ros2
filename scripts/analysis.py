@@ -13,6 +13,7 @@
 
 import argparse
 import csv
+import os
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -186,7 +187,8 @@ def main():
 						help='deviation.csv written by allan_node')
 
 	parser.add_argument('--config', metavar='STR', type=str,
-						help='yaml config file with imu_topic and imu_rate')
+						help="config.yaml of allan_node (topic, publish_rate) or a yaml with imu_topic and imu_rate; "
+							 "without it, the topic and measured rate are read from deviation_info.yaml next to --data")
 
 	parser.add_argument("--skip", type=int, default=1)
 
@@ -200,14 +202,27 @@ def main():
 
 	args = parser.parse_args()
 
+	# Kalibr's rostopic / update_rate: --config, else what allan_node measured, else placeholders to edit by hand
 	rostopic = "/sensors/imu"
 	update_rate = 400.0
+	rate_source = None
+	info_path = os.path.join(os.path.dirname(os.path.abspath(args.data)), "deviation_info.yaml")
 	if args.config:
 		import yaml #pip install pyyaml
 		with open(args.config, "r") as stream:
 			config = yaml.safe_load(stream)
-		rostopic = config["imu_topic"]
-		update_rate = config["imu_rate"]
+		if "allan_node" in config:
+			params = config["allan_node"]["ros__parameters"]
+			rostopic, update_rate = params["topic"], float(params["publish_rate"])
+		else:
+			rostopic, update_rate = config["imu_topic"], config["imu_rate"]
+		rate_source = f"from {args.config}"
+	elif os.path.exists(info_path):
+		import yaml #pip install pyyaml
+		with open(info_path, "r") as stream:
+			info = yaml.safe_load(stream)
+		rostopic, update_rate = info["rostopic"], float(info["update_rate"])
+		rate_source = "measured by allan_node"
 
 	# columns: tau, accel x/y/z, gyro x/y/z, [number of blocks - absent in older files]
 	rows = []
@@ -242,9 +257,9 @@ def main():
 		yaml_file.write(f"gyroscope_noise_density: {gyro_white[0] * np.pi / 180!r} {note(gyro_white)}\n")
 		yaml_file.write(f"gyroscope_random_walk: {gyro_walk[0] * np.pi / 180!r} {note(gyro_walk)}\n")
 		yaml_file.write("\n")
-		if args.config:
+		if rate_source:
 			yaml_file.write("rostopic: " + repr(rostopic) + " \n")
-			yaml_file.write("update_rate: " + repr(update_rate) + " \n")
+			yaml_file.write("update_rate: " + repr(update_rate) + " # " + rate_source + "\n")
 		else:
 			yaml_file.write("rostopic: " + repr(rostopic) + " #Make sure this is correct\n")
 			yaml_file.write("update_rate: " + repr(update_rate) + " #Make sure this is correct\n")
