@@ -128,6 +128,10 @@ def analyse_axis(tau, sigma, blocks, wn_range=None, rw_range=None):
 	return {"white": white, "walk": walk, "floor": floor, "i_min": i_min, "valid": valid}
 
 
+# Round dots spaced wide enough to stay visibly dotted when the plot is shrunk to page width
+DOTTED = dict(linewidth=3, linestyle=(0, (0.1, 2.5)), dash_capstyle="round")
+
+
 def report(name, units, tau, data, blocks, args):
 	"""Print, plot and return the worst-axis noise density and random walk for one sensor."""
 	axes = [analyse_axis(tau, data[:, a], blocks, args.wn_range, args.rw_range) for a in range(3)]
@@ -150,7 +154,7 @@ def report(name, units, tau, data, blocks, args):
 		valid = r["valid"]
 		plt.loglog(tau[valid], data[valid, a], colour + "-", label=label)
 		if (~valid).any():
-			plt.loglog(tau[~valid], data[~valid, a], colour + ":", alpha=0.4)
+			plt.loglog(tau[~valid], data[~valid, a], colour, alpha=0.6, **DOTTED)
 		for key, tau_read, marker in (("white", 1.0, "o"), ("walk", 3.0, "*")):
 			v, status, _, line, mask = r[key]
 			if line is not None:
@@ -163,7 +167,8 @@ def report(name, units, tau, data, blocks, args):
 	plt.plot([], [], "m-", linewidth=3, label="White noise fit (thick: points used)")
 	plt.plot([], [], "y-", linewidth=3, label="Random walk fit (thick: points used)")
 	plt.plot([], [], "kv", fillstyle="none", markersize=12, label="Open marker: upper limit, not measured")
-	plt.plot([], [], "k:", label=f"Fewer than {MIN_BLOCKS} blocks (not used)")
+	if any((~r["valid"]).any() for r in axes):
+		plt.plot([], [], "k", alpha=0.6, label=f"Fewer than {MIN_BLOCKS} blocks (not used)", **DOTTED)
 	plt.title(name, fontsize=30)
 	plt.ylabel(f"Allan Deviation {floor_unit}", fontsize=30)
 	plt.xlabel("Period (s)", fontsize=30)
